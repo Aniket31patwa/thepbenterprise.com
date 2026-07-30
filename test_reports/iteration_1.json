@@ -1,0 +1,55 @@
+{
+  "summary": "Backend-only smoke test for PB Enterprise FastAPI. All 18 target areas exercised against public URL. Auth, catalog (services/products/testimonials/settings), public contact form, admin CRUD, media upload, dashboard stats, appointments, and RBAC (403 for customer -> /admin/*) all working. A few request-shape differences vs the review checklist were noted but are not blockers.",
+  "tested_scope": ["backend", "auth", "integration"],
+  "passed": [
+    "POST /api/auth/login admin returns success + user.role=ADMIN + JWT (HTTP 200)",
+    "POST /api/auth/login wrong password -> HTTP 401",
+    "POST /api/auth/register (with fullName) creates CUSTOMER and returns token (HTTP 200)",
+    "GET /api/auth/me with Bearer token returns current admin user (HTTP 200)",
+    "PUT /api/auth/change-password with Bearer token succeeds (HTTP 200)",
+    "GET /api/services returns 4 seeded services (Bioplastia, Botox, Hair Cut, Facial)",
+    "GET /api/products returns paginated empty list initially (HTTP 200)",
+    "GET /api/testimonials returns 2 seeded testimonials",
+    "GET /api/settings returns settings with domain='thepbenterprise.com'",
+    "POST /api/contact saves submission and returns success message (HTTP 200)",
+    "Admin CRUD /api/admin/products POST/GET/PUT/DELETE with admin Bearer works",
+    "GET /api/admin/{services,employees,ads,testimonials} return 200 with admin token",
+    "GET /api/admin/contacts lists submissions (admin only)",
+    "POST /api/admin/media/upload returns url starting with /uploads/",
+    "PUT /api/admin/settings updates settings successfully",
+    "GET /api/dashboard/stats returns overview {totalRevenue,totalAppointments,totalCustomers,totalStaff,totalProducts,totalServices,pendingContacts}",
+    "POST /api/appointments (customer) creates appointment; GET /api/appointments returns it",
+    "GET /api/appointments/available-slots?branchId=main returns 9 time slots with availability flags",
+    "Non-admin CUSTOMER token calling /api/admin/products -> HTTP 403",
+    "Unauthenticated POST /api/admin/products -> HTTP 401"
+  ],
+  "failed": [
+    {
+      "area": "Spec vs implementation mismatch (informational)",
+      "issue": "Review checklist uses 'name' for /auth/register and 'date'/'time' for /appointments, but backend requires 'fullName' and 'bookingDate'/'timeSlot'. Also /appointments/available-slots requires 'branchId' query param (returns 422 without). Once correct field names used, all endpoints succeed.",
+      "evidence": "422 with pydantic 'Field required' errors on fullName/bookingDate/timeSlot/branchId; 200 with correct names.",
+      "priority": "LOW"
+    },
+    {
+      "area": "Admin PUT products",
+      "issue": "PUT /api/admin/products/{id} requires full ProductCreate body (partial update returns 422). Not a blocker but worth noting for frontend edit flow.",
+      "evidence": "PUT with {price:150} -> 422; PUT with full body -> 200.",
+      "priority": "LOW"
+    },
+    {
+      "area": "Dashboard stats shape",
+      "issue": "Fields returned nested under data.overview (not directly under data). All expected keys present.",
+      "evidence": "{\"success\":true,\"data\":{\"overview\":{\"totalRevenue\":0,...,\"pendingContacts\":2}}}",
+      "priority": "LOW"
+    }
+  ],
+  "action_items": [
+    "Frontend must send fullName (not name) to /auth/register, and bookingDate/timeSlot (not date/time) to /appointments.",
+    "Frontend must pass branchId (e.g. 'main') to /appointments/available-slots.",
+    "Confirm admin product edit UI sends the full product payload on PUT, or consider making PUT accept partial updates.",
+    "Confirm any frontend dashboard consumer reads data.overview.* keys."
+  ],
+  "success_rate": {"backend": "100%", "frontend": "not tested (skipped per request)"},
+  "retest_needed": false,
+  "full_testing_deferred": true
+}
