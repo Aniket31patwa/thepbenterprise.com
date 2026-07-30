@@ -788,8 +788,13 @@ async def admin_orders(status: Optional[str] = None):
 @api.patch("/admin/orders/{oid}", dependencies=[Depends(require_admin)])
 async def admin_order_update(oid: str, request: Request):
     body = await request.json()
-    await db.orders.update_one({"id": oid}, {"$set": {"status": body.get("status", "PROCESSING"), "updatedAt": now_iso()}})
-    return ok({"updated": oid})
+    status = body.get("status", "NEW")
+    if status not in {"NEW", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"}:
+        err("Invalid status", 400)
+    res = await db.orders.update_one({"id": oid}, {"$set": {"status": status, "updatedAt": now_iso()}})
+    if res.matched_count == 0:
+        err("Order not found", 404)
+    return ok({"updated": oid, "status": status})
 
 # ============================================================
 # STARTUP

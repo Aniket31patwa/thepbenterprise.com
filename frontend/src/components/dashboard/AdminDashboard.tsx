@@ -7,7 +7,7 @@ import { dashboardApi, appointmentsApi, productsApi } from '../../lib/api';
 import { adminSync } from '../../lib/adminSync';
 import logoIcon from '../../assets/logo-icon.png';
 
-type DashboardTab = 'overview' | 'content' | 'bookings' | 'staff' | 'inventory' | 'reports';
+type DashboardTab = 'overview' | 'content' | 'orders' | 'bookings' | 'staff' | 'inventory' | 'reports';
 
 interface Booking {
   id: string;
@@ -193,6 +193,7 @@ export default function AdminDashboard() {
 
   const tabs = [
     { id: 'content' as DashboardTab, label: 'CMS', icon: '🛠️' },
+    { id: 'orders' as DashboardTab, label: 'Orders', icon: '🧾' },
     { id: 'overview' as DashboardTab, label: 'Overview', icon: '📊' },
     { id: 'bookings' as DashboardTab, label: 'Bookings', icon: '📅' },
     { id: 'staff' as DashboardTab, label: 'Staff', icon: '👥' },
@@ -296,6 +297,7 @@ export default function AdminDashboard() {
               />
             )}
             {activeTab === 'content' && <ContentTab key="content" inventoryProducts={products} />}
+            {activeTab === 'orders' && <OrdersTab key="orders" />}
             {activeTab === 'bookings' && (
               <BookingsTab
                 key="bookings"
@@ -549,6 +551,8 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
   const [mediaType, setMediaType] = useState<'image' | 'video'>('video');
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const showSaved = (text: string) => {
     setMessage(text);
@@ -558,15 +562,15 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
   const saveHero = (nextAssets: HeroAsset[]) => {
     setHeroAssets(nextAssets);
     saveContentArray(HERO_STORAGE_KEY, nextAssets);
-    adminSync.pushHero(nextAssets);
-    showSaved('Homepage slider updated.');
+    setDirty(true);
+    showSaved('Draft saved. Click Publish to push it live.');
   };
 
   const saveProducts = (nextProducts: ContentProduct[]) => {
     setContentProducts(nextProducts);
     saveContentArray(PRODUCTS_STORAGE_KEY, nextProducts);
-    adminSync.pushProducts(nextProducts);
-    showSaved('Homepage products updated.');
+    setDirty(true);
+    showSaved('Draft saved. Click Publish to push it live.');
   };
 
   const handleMediaUpload = async (files: FileList | null) => {
@@ -620,15 +624,51 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
   const saveEmployees = (nextEmployees: ContentEmployee[]) => {
     setContentEmployees(nextEmployees);
     saveContentArray(EMPLOYEES_STORAGE_KEY, nextEmployees);
-    adminSync.pushEmployees(nextEmployees);
-    showSaved('Team tree updated.');
+    setDirty(true);
+    showSaved('Draft saved. Click Publish to push it live.');
   };
 
   const saveJourneyImages = (nextImages: string[]) => {
     setJourneyImages(nextImages);
     saveContentArray(JOURNEY_STORAGE_KEY, nextImages);
-    adminSync.pushJourney(nextImages);
-    showSaved('Journey gallery updated.');
+    setDirty(true);
+    showSaved('Draft saved. Click Publish to push it live.');
+  };
+
+  const publishAll = async () => {
+    setPublishing(true);
+    try {
+      const results = await Promise.all([
+        adminSync.pushHero(heroAssets),
+        adminSync.pushProducts(contentProducts),
+        adminSync.pushEmployees(contentEmployees),
+        adminSync.pushJourney(journeyImages),
+      ]);
+      if (results.every(Boolean)) {
+        setDirty(false);
+        showSaved('Published to live site ✓');
+      } else {
+        showSaved('Some sections failed to publish. Please try again.');
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const discardDrafts = async () => {
+    if (!window.confirm('Discard local drafts and pull the currently published version from the server?')) return;
+    const [hero, prods, emps, journey] = await Promise.all([
+      adminSync.pullHero(),
+      adminSync.pullProducts(),
+      adminSync.pullEmployees(),
+      adminSync.pullJourney(),
+    ]);
+    if (hero) { setHeroAssets(hero); saveContentArray(HERO_STORAGE_KEY, hero); }
+    if (prods) { setContentProducts(prods); saveContentArray(PRODUCTS_STORAGE_KEY, prods); }
+    if (emps) { setContentEmployees(emps); saveContentArray(EMPLOYEES_STORAGE_KEY, emps); }
+    if (journey) { setJourneyImages(journey); saveContentArray(JOURNEY_STORAGE_KEY, journey); }
+    setDirty(false);
+    showSaved('Drafts discarded, live version restored.');
   };
 
   const updateProduct = (id: string, patch: Partial<ContentProduct>) => {
@@ -696,7 +736,30 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
           <h3 className="font-display text-xl text-[#3D312C]">Homepage Content</h3>
           <p className="mt-1 font-body text-sm text-[#3D312C]/60">Upload slider photos/videos and manage product cards shown on the website.</p>
         </div>
-        {message && <span className="rounded-full bg-green-100 px-4 py-2 font-body text-xs text-green-700">{message}</span>}
+        <div className="flex flex-wrap items-center gap-3">
+          {message && <span className="rounded-full bg-green-100 px-4 py-2 font-body text-xs text-green-700">{message}</span>}
+          {dirty && !message && (
+            <span data-testid="unpublished-badge" className="inline-flex items-center gap-2 rounded-full bg-amber-100 px-4 py-2 font-body text-xs text-amber-700">
+              <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" /> Unpublished draft
+            </span>
+          )}
+          <button
+            data-testid="discard-drafts-btn"
+            onClick={discardDrafts}
+            disabled={publishing}
+            className="rounded-full border border-[#E8DCCF] px-4 py-2 font-cta text-[11px] uppercase tracking-widest text-[#3D312C] hover:bg-[#FFF8F5] disabled:opacity-40"
+          >
+            Discard
+          </button>
+          <button
+            data-testid="publish-live-btn"
+            onClick={publishAll}
+            disabled={publishing || !dirty}
+            className="rounded-full bg-[#D8A7B1] px-5 py-2.5 font-cta text-[11px] uppercase tracking-widest text-white transition-colors hover:bg-[#C9A66B] disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {publishing ? 'Publishing…' : dirty ? 'Publish to Live Site' : 'Site is live ✓'}
+          </button>
+        </div>
       </div>
 
       <div className="luxury-card bg-white p-6">
@@ -1428,5 +1491,234 @@ function StatCard({ title, value, icon }: any) {
       <p className="font-body text-xs uppercase tracking-wider text-[#3D312C]/60">{title}</p>
       <p className="font-display text-2xl text-[#3D312C] mt-1">{value}</p>
     </motion.div>
+  );
+}
+
+
+// ============================================================
+// Orders Kanban (Admin)
+// ============================================================
+interface AdminOrder {
+  id: string;
+  status: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  shippingAddress?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  notes?: string;
+  items: Array<{ name: string; variant?: string; quantity: number; price: number }>;
+  total: number;
+  createdAt: string;
+}
+
+const ORDER_STATUSES = ['NEW', 'PACKED', 'SHIPPED', 'DELIVERED'] as const;
+type OrderStatus = typeof ORDER_STATUSES[number];
+
+const ORDER_STATUS_META: Record<OrderStatus, { label: string; accent: string; badge: string }> = {
+  NEW:       { label: 'New',       accent: 'border-t-[#D8A7B1]', badge: 'bg-[#F5D7DE] text-[#8A3A48]' },
+  PACKED:    { label: 'Packed',    accent: 'border-t-[#C9A66B]', badge: 'bg-[#F1E4C6] text-[#7A5A17]' },
+  SHIPPED:   { label: 'Shipped',   accent: 'border-t-[#7A9BB0]', badge: 'bg-[#DAE7F0] text-[#274858]' },
+  DELIVERED: { label: 'Delivered', accent: 'border-t-[#7BAE86]', badge: 'bg-[#DDEDDF] text-[#2D5C3A]' },
+};
+
+function OrdersTab() {
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const API = ((import.meta as any).env?.VITE_API_URL as string) || '/api';
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const token = localStorage.getItem('pb_token');
+        const res = await fetch(`${API}/admin/orders`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        const j = await res.json();
+        if (!cancelled && j?.success) setOrders(j.data.orders || []);
+      } catch { /* ignore */ }
+      finally { if (!cancelled) setLoading(false); }
+    };
+    load();
+    const iv = window.setInterval(load, 20000);
+    return () => { cancelled = true; window.clearInterval(iv); };
+  }, [refreshTick]);
+
+  const moveOrder = async (id: string, status: OrderStatus) => {
+    setUpdatingId(id);
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+    try {
+      const token = localStorage.getItem('pb_token');
+      await fetch(`${API}/admin/orders/${id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ status }),
+      });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const grouped: Record<OrderStatus, AdminOrder[]> = { NEW: [], PACKED: [], SHIPPED: [], DELIVERED: [] };
+  for (const o of orders) {
+    const s = (ORDER_STATUSES as readonly string[]).includes(o.status) ? (o.status as OrderStatus) : 'NEW';
+    grouped[s].push(o);
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-display text-xl text-[#3D312C]">Order Status Board</h3>
+          <p className="mt-1 font-body text-sm text-[#3D312C]/60">
+            Track and move orders through fulfilment. Auto-refreshes every 20s.
+          </p>
+        </div>
+        <button
+          onClick={() => setRefreshTick((n) => n + 1)}
+          data-testid="orders-refresh-btn"
+          className="rounded-full border border-[#E8DCCF] px-4 py-2 font-cta text-[11px] uppercase tracking-widest text-[#3D312C] hover:bg-[#FFF8F5]"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="luxury-card bg-white p-10 text-center font-body text-sm text-[#3D312C]/60">Loading orders…</div>
+      ) : orders.length === 0 ? (
+        <div className="luxury-card bg-white p-10 text-center">
+          <div className="text-4xl mb-2">🧾</div>
+          <p className="font-body text-sm text-[#3D312C]/60">No orders yet. WhatsApp-based checkouts will appear here.</p>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {ORDER_STATUSES.map((status) => {
+            const meta = ORDER_STATUS_META[status];
+            const list = grouped[status];
+            return (
+              <div
+                key={status}
+                data-testid={`orders-column-${status.toLowerCase()}`}
+                className={`rounded-2xl bg-[#FFF8F5]/70 border-t-4 ${meta.accent} border border-[#E8DCCF] p-3 flex flex-col min-h-[300px]`}
+              >
+                <div className="flex items-center justify-between mb-3 px-1">
+                  <span className={`inline-flex items-center rounded-full px-3 py-1 font-cta text-[10px] uppercase tracking-widest ${meta.badge}`}>
+                    {meta.label}
+                  </span>
+                  <span className="font-display text-sm text-[#3D312C]/70">{list.length}</span>
+                </div>
+                <div className="flex-1 space-y-3 overflow-y-auto max-h-[70vh] pr-1">
+                  {list.length === 0 && (
+                    <p className="text-center font-body text-xs text-[#3D312C]/40 py-6">No orders</p>
+                  )}
+                  {list.map((o) => (
+                    <OrderCard
+                      key={o.id}
+                      order={o}
+                      isUpdating={updatingId === o.id}
+                      onMove={(next) => moveOrder(o.id, next)}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function OrderCard({ order, onMove, isUpdating }: { order: AdminOrder; isUpdating: boolean; onMove: (s: OrderStatus) => void }) {
+  const [open, setOpen] = useState(false);
+  const currentIndex = (ORDER_STATUSES as readonly string[]).indexOf(order.status);
+  const prev = currentIndex > 0 ? ORDER_STATUSES[currentIndex - 1] : null;
+  const next = currentIndex >= 0 && currentIndex < ORDER_STATUSES.length - 1 ? ORDER_STATUSES[currentIndex + 1] : null;
+
+  const templates: Record<OrderStatus, string> = {
+    NEW:       `Hi ${order.customerName}, this is PB Enterprise. We've received your order (₹${order.total}). Could you please confirm the delivery address so we can start packing?`,
+    PACKED:    `Hi ${order.customerName}, your PB Enterprise order (₹${order.total}) is packed and ready. It'll be dispatched shortly – thank you for choosing us!`,
+    SHIPPED:   `Hi ${order.customerName}, your PB Enterprise order has been shipped and should reach you soon. We'll share tracking updates here.`,
+    DELIVERED: `Hi ${order.customerName}, we hope you loved your PB Enterprise order! A 30-second review means the world to us 🌸`,
+  };
+  const status = (order.status as OrderStatus) in templates ? (order.status as OrderStatus) : 'NEW';
+  const waNumber = (order.customerPhone || '').replace(/[^0-9]/g, '');
+  const waUrl = waNumber
+    ? `https://wa.me/${waNumber.startsWith('91') || waNumber.length > 10 ? waNumber : '91' + waNumber}?text=${encodeURIComponent(templates[status])}`
+    : null;
+
+  return (
+    <div data-testid="order-card" className="rounded-xl bg-white border border-[#E8DCCF] shadow-sm p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="font-body text-sm text-[#3D312C] font-semibold truncate" title={order.customerName}>{order.customerName}</p>
+        <p className="font-display text-sm text-[#C9A66B] shrink-0 ml-2">₹{order.total}</p>
+      </div>
+      <p className="font-body text-[11px] text-[#3D312C]/60 truncate">{order.customerPhone || '—'}</p>
+      <p className="font-body text-[11px] text-[#3D312C]/70 line-clamp-2">
+        {order.items.map((i) => `${i.name}${i.variant ? ' (' + i.variant + ')' : ''} × ${i.quantity}`).join(' • ')}
+      </p>
+      {open && (
+        <div className="rounded-lg bg-[#FFF8F5] p-2 text-[11px] font-body text-[#3D312C]/80 space-y-1">
+          <p><b>Address:</b> {order.shippingAddress || '-'} {order.city ? ',' + order.city : ''} {order.pincode || ''}</p>
+          {order.notes && <p><b>Notes:</b> {order.notes}</p>}
+          <p className="text-[10px] text-[#3D312C]/50">ID {order.id.slice(0, 8)} • {new Date(order.createdAt).toLocaleString()}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="text-[10px] font-body text-[#3D312C]/60 hover:text-[#3D312C] underline"
+          data-testid="order-toggle-details"
+        >
+          {open ? 'Hide' : 'Details'}
+        </button>
+        {waUrl ? (
+          <a
+            href={waUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="order-whatsapp-btn"
+            className="inline-flex items-center gap-1 rounded-full bg-[#25D366] px-2.5 py-1 text-[10px] font-cta uppercase tracking-widest text-white hover:bg-[#1EBE5D]"
+          >
+            <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><path d="M20.52 3.48A11.86 11.86 0 0012.05 0C5.53 0 .23 5.3.23 11.82c0 2.08.55 4.11 1.6 5.9L0 24l6.42-1.68a11.83 11.83 0 005.63 1.43h.01c6.52 0 11.82-5.3 11.82-11.82 0-3.15-1.22-6.11-3.36-8.45z" /></svg>
+            Reply
+          </a>
+        ) : (
+          <span className="text-[10px] text-[#3D312C]/40 italic">no phone</span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          {prev && (
+            <button
+              disabled={isUpdating}
+              onClick={() => onMove(prev)}
+              data-testid={`order-move-${prev.toLowerCase()}`}
+              className="rounded-full border border-[#E8DCCF] w-6 h-6 flex items-center justify-center text-xs text-[#3D312C]/70 hover:bg-[#FFF8F5] disabled:opacity-40"
+              title={`Move back to ${prev}`}
+            >
+              ‹
+            </button>
+          )}
+          {next && (
+            <button
+              disabled={isUpdating}
+              onClick={() => onMove(next)}
+              data-testid={`order-move-${next.toLowerCase()}`}
+              className="rounded-full bg-[#3D312C] text-white px-2.5 h-6 text-[10px] font-cta uppercase tracking-widest hover:bg-[#C9A66B] disabled:opacity-40"
+              title={`Move to ${next}`}
+            >
+              → {ORDER_STATUS_META[next].label}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

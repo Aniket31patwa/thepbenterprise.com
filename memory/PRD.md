@@ -39,3 +39,8 @@ Build a premium admin dashboard + professional backend for the user's existing V
 - Deployment: user follows Emergent Deploy → Link domain (Entri) → CNAME/ALIAS at registrar
 - Optional: paid Resend account for higher volume / branded from-address
 - Optional: SMS/WhatsApp Business API for automated replies
+
+## Iteration 3 (2026-02)
+- **Orders kanban** in admin: 4 columns (NEW → PACKED → SHIPPED → DELIVERED), one-tap WhatsApp Reply per card with status-aware message templates, ‹ / → move buttons, auto-refresh every 20s
+- **Publish to Live Site**: CMS edits stay as drafts (localStorage + "unpublished" badge). Publish button pushes hero/products/team/journey together; Discard pulls the currently-live version from the server
+- Backend `/api/admin/orders` PATCH now validates status ∈ {NEW, PACKED, SHIPPED, DELIVERED, CANCELLED} and returns 404 for unknown orders
