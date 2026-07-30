@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useCart } from './Cart';
 
 interface ProductVariant {
   sku: string;
@@ -181,6 +182,7 @@ function ProductCard({ product }: { product: Product }) {
   const [selectedVariant, setSelectedVariant] = useState(
     product.variants[0] || { volume: 'Standard', price: product.basePrice, sku: 'default' }
   );
+  const { addItem } = useCart();
 
   const price = selectedVariant?.price ?? product.basePrice;
   const imageUrl = product.imageUrl || 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=800&h=800&fit=crop';
@@ -262,20 +264,32 @@ function ProductCard({ product }: { product: Product }) {
             <p className="text-[10px] uppercase tracking-widest text-[#3D312C]/55">Starting at</p>
             <span className="font-display text-lg text-[#3D312C] font-semibold">₹{price}</span>
           </div>
-          <a 
-            href={`https://wa.me/919340464981?text=Inquiry%20about%20${encodeURIComponent(product.name)}%20(${selectedVariant.volume})`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <motion.span 
-              className="px-4 py-2 bg-[#D8A7B1] hover:bg-[#C9A66B] text-white text-[11px] font-cta tracking-widest rounded-full uppercase transition-all duration-200 shadow-sm inline-block"
+          <div className="flex items-center gap-2">
+            <motion.button
+              data-testid="add-to-cart-btn"
+              onClick={() => addItem({ id: product.id, name: product.name, variant: selectedVariant.volume, price, imageUrl })}
+              className="px-3 py-2 bg-[#3D312C] hover:bg-[#C9A66B] text-white text-[11px] font-cta tracking-widest rounded-full uppercase transition-colors duration-200 shadow-sm"
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 400, damping: 25 }}
             >
-              WhatsApp
-            </motion.span>
-          </a>
+              Add
+            </motion.button>
+            <a
+              href={`https://wa.me/919340464981?text=Inquiry%20about%20${encodeURIComponent(product.name)}%20(${selectedVariant.volume})`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <motion.span
+                className="px-3 py-2 bg-[#D8A7B1] hover:bg-[#C9A66B] text-white text-[11px] font-cta tracking-widest rounded-full uppercase transition-all duration-200 shadow-sm inline-block"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+              >
+                WhatsApp
+              </motion.span>
+            </a>
+          </div>
         </div>
       </div>
     </motion.div>

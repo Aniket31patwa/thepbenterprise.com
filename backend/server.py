@@ -21,12 +21,14 @@ import jwt as pyjwt
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Any, Dict
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
+
+from emails import send_email, contact_email_html, booking_email_html, order_email_html
 
 # ---------- config ----------
 MONGO_URL = os.environ["MONGO_URL"]
@@ -38,6 +40,8 @@ ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@thepbenterprise.com").lower()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@123")
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "PB Admin")
 SITE_DOMAIN = os.environ.get("SITE_DOMAIN", "thepbenterprise.com")
+OWNER_EMAIL = os.environ.get("OWNER_EMAIL", "thepbenterprise.official@gmail.com")
+WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "919340464981")
 
 UPLOAD_DIR = ROOT_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -219,12 +223,15 @@ class ReviewIn(BaseModel):
     guestEmail: Optional[str] = None
 
 class OrderIn(BaseModel):
-    items: List[Dict[str, Any]]
+    items: List[Dict[str, Any]]           # [{name, sku, quantity, price, variant}]
+    customerName: str
+    customerPhone: Optional[str] = ""
+    customerEmail: Optional[str] = ""
     shippingAddress: Optional[str] = ""
     city: Optional[str] = ""
     state: Optional[str] = ""
     pincode: Optional[str] = ""
-    paymentMethod: Optional[str] = "COD"
+    notes: Optional[str] = ""
 
 class SettingsIn(BaseModel):
     siteName: Optional[str] = None
@@ -355,10 +362,18 @@ async def get_settings():
     return ok({"settings": s})
 
 @api.post("/contact")
-async def submit_contact(body: ContactIn):
+async def submit_contact(body: ContactIn, background: BackgroundTasks):
     doc = {"id": new_id(), **body.model_dump(), "status": "NEW", "createdAt": now_iso()}
     await db.contact_submissions.insert_one(doc)
     doc.pop("_id", None)
+    # Fire email notification in background so response is instant
+    background.add_task(
+        send_email,
+        OWNER_EMAIL,
+        f"New enquiry from {body.name}",
+        contact_email_html(body.name, body.email, body.phone or "", body.subject or "", body.message),
+        body.email,
+    )
     return ok({"submission": doc}, "Thank you! We'll get back to you shortly.")
 
 # ============================================================
@@ -407,7 +422,7 @@ async def list_appointments(request: Request, page: int = 1, limit: int = 50,
     return ok({"appointments": items, "total": total})
 
 @api.post("/appointments")
-async def create_appointment(body: AppointmentIn, request: Request):
+async def create_appointment(body: AppointmentIn, request: Request, background: BackgroundTasks):
     user = await get_current_user(request)
     service = await db.services.find_one({"id": body.serviceId}, {"_id": 0}) or {"name": "Service", "price": 0}
     doc = {
@@ -423,6 +438,13 @@ async def create_appointment(body: AppointmentIn, request: Request):
     }
     await db.appointments.insert_one(doc)
     doc.pop("_id", None)
+    background.add_task(
+        send_email,
+        OWNER_EMAIL,
+        f"New booking – {service.get('name')}",
+        booking_email_html(user.get("fullName") or user["email"], service.get("name", ""), body.bookingDate, body.timeSlot, body.customerNotes or ""),
+        user.get("email"),
+    )
     return ok({"appointment": doc})
 
 @api.patch("/appointments/{apt_id}/status")
@@ -462,12 +484,67 @@ async def list_orders(request: Request, page: int = 1, limit: int = 50, status: 
     return ok({"orders": items, "total": total})
 
 @api.post("/orders")
-async def create_order(body: OrderIn, request: Request):
-    user = await get_current_user(request)
-    doc = {"id": new_id(), **body.model_dump(), "status": "PENDING", "customerId": user["id"], "createdAt": now_iso()}
+async def create_order(body: OrderIn, background: BackgroundTasks):
+    """Guest-friendly order via WhatsApp – no payment, records the order and returns a wa.me link."""
+    total = 0.0
+    lines = []
+    rows = ""
+    for it in body.items:
+        qty = int(it.get("quantity", 1))
+        price = float(it.get("price", 0))
+        name = str(it.get("name", "Item"))
+        variant = str(it.get("variant") or "")
+        line_total = qty * price
+        total += line_total
+        lines.append(f"• {name}{f' ({variant})' if variant else ''} × {qty} = ₹{line_total:.0f}")
+        rows += f"<tr><td style='padding:6px;border-bottom:1px solid #E8DCCF'>{name}{f' ({variant})' if variant else ''}</td><td style='padding:6px;text-align:right;border-bottom:1px solid #E8DCCF'>{qty}</td><td style='padding:6px;text-align:right;border-bottom:1px solid #E8DCCF'>₹{line_total:.0f}</td></tr>"
+
+    order_id = new_id()
+    doc = {
+        "id": order_id,
+        **body.model_dump(),
+        "total": total,
+        "status": "NEW",
+        "paymentMethod": "WHATSAPP",
+        "createdAt": now_iso(),
+    }
     await db.orders.insert_one(doc)
     doc.pop("_id", None)
-    return ok({"order": doc})
+
+    # Build WhatsApp message
+    parts = [
+        f"*New Order — PB Enterprise*",
+        f"Name: {body.customerName}",
+        f"Phone: {body.customerPhone or '-'}",
+        f"Address: {body.shippingAddress or '-'}",
+        (f"City: {body.city}, {body.state} - {body.pincode}" if body.city or body.pincode else ""),
+        "",
+        "*Items*",
+        *lines,
+        "",
+        f"*Total: ₹{total:.0f}*",
+        (f"Notes: {body.notes}" if body.notes else ""),
+        f"Order ID: {order_id[:8]}",
+    ]
+    msg = "\n".join(p for p in parts if p)
+    from urllib.parse import quote
+    whatsapp_url = f"https://wa.me/{WHATSAPP_NUMBER}?text={quote(msg)}"
+
+    background.add_task(
+        send_email,
+        OWNER_EMAIL,
+        f"New order via WhatsApp – ₹{total:.0f}",
+        order_email_html(
+            body.customerName,
+            body.customerPhone or "",
+            f"{body.shippingAddress or ''} {body.city or ''} {body.state or ''} {body.pincode or ''}".strip(),
+            rows,
+            total,
+            whatsapp_url,
+        ),
+        body.customerEmail or None,
+    )
+    return ok({"order": doc, "whatsappUrl": whatsapp_url, "message": msg})
 
 # ============================================================
 # USERS (admin)
@@ -649,6 +726,43 @@ async def delete_media(mid: str):
             pass
         await db.media.delete_one({"id": mid})
     return ok({"deleted": mid})
+
+# ---- CMS blocks: hero, journey, team-tree, homepage-products ----
+# Each block is stored as one document keyed by "id": <block_name> in the cms collection.
+
+class CmsBlockIn(BaseModel):
+    data: Any
+
+async def _get_block(name: str):
+    doc = await db.cms.find_one({"id": name}, {"_id": 0})
+    return (doc or {}).get("data")
+
+async def _set_block(name: str, data: Any):
+    await db.cms.update_one({"id": name}, {"$set": {"id": name, "data": data, "updatedAt": now_iso()}}, upsert=True)
+
+@api.get("/cms/{name}")
+async def get_cms_block(name: str):
+    """Public read of a CMS block (hero, journey, team, homepage-products)."""
+    return ok({"block": name, "data": await _get_block(name)})
+
+@api.put("/admin/cms/{name}", dependencies=[Depends(require_admin)])
+async def set_cms_block(name: str, body: CmsBlockIn):
+    await _set_block(name, body.data)
+    return ok({"block": name, "data": body.data})
+
+# Admin orders view
+@api.get("/admin/orders", dependencies=[Depends(require_admin)])
+async def admin_orders(status: Optional[str] = None):
+    q: Dict[str, Any] = {}
+    if status: q["status"] = status
+    items = await db.orders.find(q, {"_id": 0}).sort("createdAt", -1).to_list(500)
+    return ok({"orders": items})
+
+@api.patch("/admin/orders/{oid}", dependencies=[Depends(require_admin)])
+async def admin_order_update(oid: str, request: Request):
+    body = await request.json()
+    await db.orders.update_one({"id": oid}, {"$set": {"status": body.get("status", "PROCESSING"), "updatedAt": now_iso()}})
+    return ok({"updated": oid})
 
 # ============================================================
 # STARTUP

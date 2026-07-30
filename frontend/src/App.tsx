@@ -6,6 +6,8 @@ import StaffDashboard from './components/dashboard/StaffDashboard';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import DynamicHeroCanvas from './components/DynamicHeroCanvas';
+import { CartProvider, CartDrawer, FloatingCartButton } from './components/Cart';
+import { hydrateFromBackend } from './lib/adminSync';
 import heroKeralineBtx from './assets/hero/hero-keraline-btx.jpg';
 import heroKeralooksSerum from './assets/hero/hero-keralooks-serum.jpg';
 import heroArganOil from './assets/hero/hero-argan-oil.jpg';
@@ -894,7 +896,8 @@ function AppContent() {
     };
 
     // Ping backend on mount — clears any stale "demo" banner from previous visits
-    // as soon as the live API responds.
+    // as soon as the live API responds. Also pull admin-managed CMS blocks
+    // (hero, products, employees, journey) so edits persist across devices.
     (async () => {
       try {
         const base = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -904,6 +907,7 @@ function AppContent() {
           window.localStorage.setItem('pb_api_status', JSON.stringify(payload));
           window.dispatchEvent(new Event('pb-api-status-changed'));
         }
+        await hydrateFromBackend();
       } catch {
         /* silently ignore */
       }
@@ -971,6 +975,7 @@ function AppContent() {
       <BookingSection />
       <ContactSection />
       <Footer />
+      <FloatingCartButton />
       
       {/* Dashboard Login Button in Footer */}
       <div className="fixed bottom-20 sm:bottom-24 right-4 sm:right-6 z-40">
@@ -992,7 +997,10 @@ function AppContent() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <CartProvider>
+        <AppContent />
+        <CartDrawer />
+      </CartProvider>
     </AuthProvider>
   );
 }

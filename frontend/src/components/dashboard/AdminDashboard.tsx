@@ -4,6 +4,7 @@ import { useState, useEffect, DragEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../auth/AuthProvider';
 import { dashboardApi, appointmentsApi, productsApi } from '../../lib/api';
+import { adminSync } from '../../lib/adminSync';
 import logoIcon from '../../assets/logo-icon.png';
 
 type DashboardTab = 'overview' | 'content' | 'bookings' | 'staff' | 'inventory' | 'reports';
@@ -557,12 +558,14 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
   const saveHero = (nextAssets: HeroAsset[]) => {
     setHeroAssets(nextAssets);
     saveContentArray(HERO_STORAGE_KEY, nextAssets);
+    adminSync.pushHero(nextAssets);
     showSaved('Homepage slider updated.');
   };
 
   const saveProducts = (nextProducts: ContentProduct[]) => {
     setContentProducts(nextProducts);
     saveContentArray(PRODUCTS_STORAGE_KEY, nextProducts);
+    adminSync.pushProducts(nextProducts);
     showSaved('Homepage products updated.');
   };
 
@@ -617,12 +620,14 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
   const saveEmployees = (nextEmployees: ContentEmployee[]) => {
     setContentEmployees(nextEmployees);
     saveContentArray(EMPLOYEES_STORAGE_KEY, nextEmployees);
+    adminSync.pushEmployees(nextEmployees);
     showSaved('Team tree updated.');
   };
 
   const saveJourneyImages = (nextImages: string[]) => {
     setJourneyImages(nextImages);
     saveContentArray(JOURNEY_STORAGE_KEY, nextImages);
+    adminSync.pushJourney(nextImages);
     showSaved('Journey gallery updated.');
   };
 
