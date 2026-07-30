@@ -870,8 +870,21 @@ function AppContent() {
   const { user, isLoading } = useAuth();
   const [showDashboard, setShowDashboard] = useState(false);
   const [selectedProductCategory, setSelectedProductCategory] = useState<{ category: string; ts: number } | null>(null);
+  const [sliderCategory, setSliderCategory] = useState<string | undefined>(undefined);
   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(() => readApiStatus());
   const [siteHeroAssets, setSiteHeroAssets] = useState(() => readSavedArray(HERO_STORAGE_KEY, defaultHeroAssets));
+
+  // Navbar → Slider: expand the matching panel and gently scroll to the
+  // slider. The user then taps "Discover Experience" on that panel to
+  // continue on to products (slider → products, handled below).
+  const handleSelectService = useCallback((name: string) => {
+    setSliderCategory(name);
+    // give React a tick so the slider mounts state before scroll animation
+    window.setTimeout(() => {
+      document.getElementById('services')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  }, []);
+
   const handleSlideSelect = useCallback((category: string) => {
     setSelectedProductCategory({ category, ts: Date.now() });
     const productsSection = document.getElementById('products');
@@ -965,9 +978,9 @@ function AppContent() {
           <strong>Deployment notice:</strong> {apiStatus.message || 'The live database/API is currently unavailable. Connect the hosted backend and database to enable live bookings, inventory, and admin updates.'}
         </div>
       )}
-      <Navbar services={services} onSelectService={(name) => setSelectedProductCategory({ category: name, ts: Date.now() })} />
+      <Navbar services={services} onSelectService={handleSelectService} />
       <DynamicHeroCanvas assets={siteHeroAssets} />
-      <AccordionSlider items={accordionItems} onSelectSlide={handleSlideSelect} />
+      <AccordionSlider items={accordionItems} activeCategory={sliderCategory} onSelectSlide={handleSlideSelect} />
       <AboutSection journeyImages={siteJourneyImages} />
       <ProductShowcase products={siteProducts} initialCategory={selectedProductCategory?.category} categoryToken={selectedProductCategory?.ts} />
       <EmployeeTree employees={siteEmployees} />

@@ -111,7 +111,7 @@ export default function Navbar({ services = [], onSelectService }: NavbarProps) 
                     services.map((service) => (
                       <a
                         key={service.id}
-                        href="#products"
+                        href="#services"
                         onClick={() => { onSelectService?.(service.name); setIsServicesOpen(false); }}
                         className="flex items-center gap-3 p-3 rounded-xl hover:bg-[#FFF8F5] transition-colors duration-200"
                       >
@@ -205,7 +205,7 @@ export default function Navbar({ services = [], onSelectService }: NavbarProps) 
                         {services.map((service) => (
                           <a
                             key={service.id}
-                            href="#products"
+                            href="#services"
                             onClick={() => { onSelectService?.(service.name); setIsMobileMenuOpen(false); setIsMobileServicesOpen(false); }}
                             className="flex items-center gap-3 py-2 px-2 rounded-lg hover:bg-[#FFF8F5]"
                           >

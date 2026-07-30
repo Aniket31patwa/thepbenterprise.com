@@ -13,6 +13,7 @@ interface AccordionItem {
 
 interface AccordionSliderProps {
   items: AccordionItem[];
+  activeCategory?: string;
   onSelectSlide?: (category: string) => void;
 }
 
@@ -185,7 +186,7 @@ function SlideCaption({
   );
 }
 
-export default function AccordionSlider({ items, onSelectSlide }: AccordionSliderProps) {
+export default function AccordionSlider({ items, activeCategory, onSelectSlide }: AccordionSliderProps) {
   const [expandedIndex, setExpandedIndex] = useState<number>(0);
   const [autoplayKey, setAutoplayKey] = useState<number>(0);
   const [autoplayPaused, setAutoplayPaused] = useState<boolean>(false);
@@ -193,10 +194,28 @@ export default function AccordionSlider({ items, onSelectSlide }: AccordionSlide
   const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
   const rafId = useRef<number | null>(null);
   const resumeTimer = useRef<number | null>(null);
+  const lastExternalCategory = useRef<string | undefined>(undefined);
 
   const getCategoryForItem = useCallback((item: AccordionItem) => {
     return itemCategoryMap[item.title] ?? item.title;
   }, []);
+
+  // When a Service from the navbar sets `activeCategory`, find the matching
+  // slide and expand it (services → sliders link). We also pause auto-play
+  // so the visitor gets to see the panel that answered their click.
+  useEffect(() => {
+    if (!activeCategory) return;
+    if (lastExternalCategory.current === activeCategory) return;
+    lastExternalCategory.current = activeCategory;
+    const idx = items.findIndex((it) => getCategoryForItem(it) === activeCategory || it.title === activeCategory);
+    if (idx >= 0) {
+      setExpandedIndex(idx);
+      setAutoplayKey((k) => k + 1);
+      setAutoplayPaused(true);
+      if (resumeTimer.current) window.clearTimeout(resumeTimer.current);
+      resumeTimer.current = window.setTimeout(() => setAutoplayPaused(false), RESUME_AFTER_INTERACTION_MS);
+    }
+  }, [activeCategory, items, getCategoryForItem]);
 
   const activateSlide = useCallback((index: number) => {
     setExpandedIndex((prev) => (prev === index ? prev : index));
@@ -275,7 +294,8 @@ export default function AccordionSlider({ items, onSelectSlide }: AccordionSlide
 
   return (
     <section
-      className="w-full py-6 md:py-10 px-4 overflow-hidden"
+      id="services"
+      className="w-full py-6 md:py-10 px-4 overflow-hidden scroll-mt-24"
       onMouseEnter={() => setAutoplayPaused(true)}
       onMouseLeave={() => setAutoplayPaused(false)}
       onTouchStart={pauseAutoplay}
