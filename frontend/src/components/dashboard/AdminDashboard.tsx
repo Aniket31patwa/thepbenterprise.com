@@ -655,6 +655,23 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
     }
   };
 
+  // Per-section save — pushes just that block to backend, so a small edit
+  // can be published in isolation without touching the other sections.
+  const [savingSection, setSavingSection] = useState<string | null>(null);
+  const publishSection = async (name: 'hero' | 'products' | 'employees' | 'journey') => {
+    setSavingSection(name);
+    try {
+      const ok =
+        name === 'hero'      ? await adminSync.pushHero(heroAssets) :
+        name === 'products'  ? await adminSync.pushProducts(contentProducts) :
+        name === 'employees' ? await adminSync.pushEmployees(contentEmployees) :
+                               await adminSync.pushJourney(journeyImages);
+      showSaved(ok ? `${name.charAt(0).toUpperCase() + name.slice(1)} saved ✓` : `${name} failed to save.`);
+    } finally {
+      setSavingSection(null);
+    }
+  };
+
   const discardDrafts = async () => {
     if (!window.confirm('Discard local drafts and pull the currently published version from the server?')) return;
     const [hero, prods, emps, journey] = await Promise.all([
@@ -772,6 +789,14 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
             Upload Photo/Video
             <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(event) => handleMediaUpload(event.target.files)} />
           </label>
+          <button
+            data-testid="save-hero-btn"
+            onClick={() => publishSection('hero')}
+            disabled={savingSection === 'hero'}
+            className="inline-flex items-center justify-center rounded-full bg-[#D8A7B1] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white transition-colors hover:bg-[#C9A66B] disabled:opacity-50"
+          >
+            {savingSection === 'hero' ? 'Saving…' : 'Save Section'}
+          </button>
         </div>
 
         <div className="mt-5 grid gap-3 md:grid-cols-[140px_1fr_auto]">
@@ -873,6 +898,14 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
             </button>
             <button onClick={() => saveProducts([])} className="rounded-full border border-[#E8DCCF] px-5 py-3 font-cta text-xs uppercase tracking-widest text-[#3D312C] hover:border-red-200 hover:text-red-600">
               Use Defaults
+            </button>
+            <button
+              data-testid="save-products-btn"
+              onClick={() => publishSection('products')}
+              disabled={savingSection === 'products'}
+              className="rounded-full bg-[#D8A7B1] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white hover:bg-[#C9A66B] disabled:opacity-50"
+            >
+              {savingSection === 'products' ? 'Saving…' : 'Save Section'}
             </button>
           </div>
         </div>
@@ -993,6 +1026,14 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
             Upload Journey Photos
             <input type="file" accept="image/*" multiple className="hidden" onChange={(event) => handleJourneyImageUpload(event.target.files)} />
           </label>
+          <button
+            data-testid="save-journey-btn"
+            onClick={() => publishSection('journey')}
+            disabled={savingSection === 'journey'}
+            className="inline-flex items-center justify-center rounded-full bg-[#D8A7B1] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white hover:bg-[#C9A66B] disabled:opacity-50"
+          >
+            {savingSection === 'journey' ? 'Saving…' : 'Save Section'}
+          </button>
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -1023,9 +1064,19 @@ function ContentTab({ inventoryProducts }: { inventoryProducts: Product[] }) {
             <h4 className="font-display text-lg text-[#3D312C]">Team Tree</h4>
             <p className="mt-1 font-body text-sm text-[#3D312C]/60">Update the people shown in the organization tree and their profile images.</p>
           </div>
-          <button onClick={() => saveEmployees([...contentEmployees, emptyEmployee()])} className="rounded-full bg-[#3D312C] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white hover:bg-[#C9A66B]">
-            Add Team Member
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => saveEmployees([...contentEmployees, emptyEmployee()])} className="rounded-full bg-[#3D312C] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white hover:bg-[#C9A66B]">
+              Add Team Member
+            </button>
+            <button
+              data-testid="save-team-btn"
+              onClick={() => publishSection('employees')}
+              disabled={savingSection === 'employees'}
+              className="rounded-full bg-[#D8A7B1] px-5 py-3 font-cta text-xs uppercase tracking-widest text-white hover:bg-[#C9A66B] disabled:opacity-50"
+            >
+              {savingSection === 'employees' ? 'Saving…' : 'Save Section'}
+            </button>
+          </div>
         </div>
 
         {contentEmployees.length === 0 ? (
