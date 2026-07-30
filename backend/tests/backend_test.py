@@ -1,4 +1,4 @@
-"""Iteration 4 authentication regression tests for login, profile, lockout, and playbook safeguards."""
+"""Iteration 5 authentication regression tests for login, profile, lockout, bypass prevention, and playbook safeguards."""
 import inspect
 import os
 import re
@@ -88,6 +88,28 @@ class TestLoginAndProfile:
         recovery = api_client.post(f"{BASE_URL}/api/auth/login", json=admin_credentials, timeout=15)
         assert recovery.status_code == 200, recovery.text
         assert recovery.json()["data"]["user"]["role"] == "ADMIN"
+
+    def test_old_demo_admin_credentials_are_rejected(self, api_client):
+        """Former client-side demo credentials must never authenticate against the real API."""
+        response = api_client.post(
+            f"{BASE_URL}/api/auth/login",
+            json={"email": "admin@pbenterprises.com", "password": "admin123"},
+            timeout=15,
+        )
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"] == "Invalid email or password"
+
+    def test_invalid_bearer_token_returns_real_401(self, api_client):
+        """An invalid token must produce the backend's real 401 contract, never demo profile data."""
+        response = api_client.get(
+            f"{BASE_URL}/api/auth/me",
+            headers={"Authorization": "Bearer TEST_INVALID_TOKEN"},
+            timeout=15,
+        )
+        assert response.status_code == 401, response.text
+        body = response.json()
+        assert body["detail"] == "Invalid token"
+        assert "data" not in body
 
     def test_sixth_consecutive_failure_is_rate_limited(self, api_client):
         email = f"test-lockout-{uuid.uuid4().hex}@example.com"

@@ -122,40 +122,10 @@ function getLocalFallbackResponse<T>(endpoint: string, options: RequestInit = {}
   const method = options.method || 'GET';
   const lower = endpoint.toLowerCase();
 
-  if (lower.startsWith('/auth/login')) {
-    const body = typeof options.body === 'string' ? JSON.parse(options.body) : {};
-    const user = DEMO_USERS[body.email as keyof typeof DEMO_USERS];
-    if (user && user.password === body.password) {
-      const token = `demo-${user.role.toLowerCase()}-${Date.now()}`;
-      const demoUser = { id: user.email, email: user.email, fullName: user.fullName, role: user.role, avatar: user.avatar };
-      setStoredDemoUser(demoUser);
-      if (typeof window !== 'undefined') window.localStorage.setItem('pb_token', token);
-      return buildDemoResponse<T>({ user: demoUser, token } as T);
-    }
-    return { success: false, error: 'Invalid email or password' };
-  }
-
-  if (lower.startsWith('/auth/register')) {
-    const body = typeof options.body === 'string' ? JSON.parse(options.body) : {};
-    const demoUser = {
-      id: body.email,
-      email: body.email,
-      fullName: body.fullName,
-      role: 'CUSTOMER',
-      avatar: undefined,
-    };
-    setStoredDemoUser(demoUser);
-    if (typeof window !== 'undefined') window.localStorage.setItem('pb_token', `demo-customer-${Date.now()}`);
-    return buildDemoResponse<T>({ user: demoUser, token: `demo-customer-${Date.now()}` } as T);
-  }
-
-  if (lower.startsWith('/auth/me')) {
-    const savedUser = getStoredDemoUser();
-    return buildDemoResponse<T>({ user: savedUser } as T);
-  }
-
-  if (lower.startsWith('/auth/change-password')) {
-    return buildDemoResponse<T>({ message: 'Password updated locally' } as T);
+  // Never demo-authenticate — if the backend is unreachable, auth must fail
+  // hard rather than issue a client-side ADMIN token.
+  if (lower.startsWith('/auth/')) {
+    return { success: false, error: 'Backend is unreachable. Please check your connection and try again.' };
   }
 
   if (lower.startsWith('/dashboard/stats')) {
@@ -240,7 +210,16 @@ function getLocalFallbackResponse<T>(endpoint: string, options: RequestInit = {}
   return buildDemoResponse<T>({} as T);
 }
 
-// Helper function for API calls
+// Helper function for API calls.
+//
+// Error contract:
+// - On HTTP 2xx: return the parsed JSON (apiStatus = 'live').
+// - On HTTP 4xx/5xx: return { success:false, error: <FastAPI detail or data.error> }.
+//   We NEVER swap 4xx into a demo response, otherwise wrong passwords would
+//   silently create fake admin sessions.
+// - On network failure (fetch throws before a response is received): call
+//   getLocalFallbackResponse for read-only content, but the /auth/* branch
+//   there always fails so authentication cannot be spoofed offline.
 async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -253,26 +232,33 @@ async function apiRequest<T>(
     ...options.headers,
   };
 
+  let response: Response;
   try {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
-      headers,
-    });
-
-    const responseText = await response.text();
-    const data = responseText ? JSON.parse(responseText) : {};
-
-    if (!response.ok) {
-      throw new Error(data.error || 'API request failed');
-    }
-
-    setApiStatus('live');
-    return data;
-  } catch (error) {
-    console.warn('API request failed, using local demo fallback:', error);
+    response = await fetch(`${API_BASE_URL}${endpoint}`, { ...options, headers });
+  } catch (networkError) {
+    // Only true network failures land here — no response was received.
+    console.warn('API network error, using local demo fallback:', networkError);
     setApiStatus('demo', 'Live backend unavailable. Showing local demo content.');
     return getLocalFallbackResponse<T>(endpoint, options);
   }
+
+  const responseText = await response.text();
+  let data: any = {};
+  try { data = responseText ? JSON.parse(responseText) : {}; } catch { /* non-JSON */ }
+
+  setApiStatus('live');
+
+  if (!response.ok) {
+    // Propagate the real backend message (FastAPI puts it in `detail`).
+    const errorMessage =
+      (typeof data?.detail === 'string' && data.detail) ||
+      data?.error ||
+      data?.message ||
+      `Request failed (${response.status})`;
+    return { success: false, error: errorMessage } as ApiResponse<T>;
+  }
+
+  return data;
 }
 
 // Auth API

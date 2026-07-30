@@ -1,0 +1,59 @@
+{
+  "summary": "Iteration 5 auth-fix regression passed all requested API and browser flows on the public preview: wrong passwords now expose FastAPI detail without login, former demo credentials are rejected, the sixth failed UI attempt exposes the exact 429 detail, valid admin login reaches working CMS/Orders tabs, real Bearer /auth/me returns the matching profile, and an invalid stored token receives 401 and is removed without demo fallback. Pytest was 8/11 only because the previously known optional playbook cookie/CORS safeguards still fail.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/auth/login",
+        "issue": "Successful login still sets no application HttpOnly authentication cookie; authentication remains localStorage Bearer-token based.",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "CORS middleware / public API ingress",
+        "issue": "Trusted and arbitrary untrusted preflights both return Access-Control-Allow-Origin: *; trusted origin is not echoed and Access-Control-Allow-Credentials is absent.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Staff Login and AdminDashboard navigation",
+        "issue": "Staff Login, Logout, CMS, and Orders controls still lack data-testid attributes, requiring accessible-text fallback selectors for these critical controls.",
+        "selector": "Staff Login link; dashboard navigation buttons",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "The auth bypass/detail-propagation fix is verified and can be retained.",
+    "If the supplied auth playbook is mandatory, issue a Secure HttpOnly SameSite auth cookie and configure explicit credentialed CORS origins at both FastAPI and ingress.",
+    "Add data-testid attributes to Staff Login, Logout, CMS, and Orders controls."
+  ],
+  "critical_code_review_comments": [
+    "HTTP error handling in frontend/src/lib/api.ts now correctly keeps non-2xx responses outside the network-fallback catch and reads FastAPI detail first; browser tests confirmed both 401 and 429 propagation.",
+    "Hardcoded DEMO_USERS credentials remain in the production bundle even though /auth/* now fails closed; remove the dead credential table to reduce the risk of a future regression re-enabling client-side authentication.",
+    "The login limiter remains process-local, so lockout state is not shared across replicas and resets on process restart; use a shared TTL store for production-grade enforcement.",
+    "/app/auth_testing.md remains missing; explicit playbook checks supplied in the request were executed directly."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/iteration_5.json"
+  ],
+  "success_rate": {
+    "backend": "100% for requested auth API behaviors (6/6); 73% overall including optional playbook safeguards (8/11)",
+    "frontend": "100% of requested auth browser scenarios (5/5)"
+  },
+  "seed_data_creation": "No database records created. A 15-minute in-process failed-login lock was created for locktest_new@example.com, and a separate random synthetic email was locked by pytest; successful real-admin logins cleared the admin's failed-attempt counter.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The iteration-4 auth bypass and hidden-detail defects are fixed. Public preview UI produced five 401s then a sixth 429 for locktest_new@example.com and displayed the exact lockout detail. Avoid reusing that email until its 15-minute in-process lock expires. Known cookie/CORS playbook failures are unchanged.",
+  "rca_of_the_issue": "The fixed root cause was apiRequest throwing HTTP failures into a broad catch that invoked local demo fallback, combined with reading data.error instead of FastAPI data.detail. The rewrite now catches only fetch/network failures, returns structured failures for HTTP errors, reads detail first, and makes /auth/* fallback fail closed. Remaining playbook failures are caused by Bearer-only localStorage authentication with no Set-Cookie and wildcard public CORS configuration."
+}
