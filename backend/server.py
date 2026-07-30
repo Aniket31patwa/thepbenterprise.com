@@ -13,6 +13,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 import os
 import re
+import html as _html
 import uuid
 import shutil
 import logging
@@ -58,6 +59,29 @@ api = APIRouter(prefix="/api")
 # ---------- helpers ----------
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+# In-process brute-force tracker (per-email). 5 wrong attempts → 15-min lock.
+_LOGIN_FAILS: Dict[str, Dict[str, Any]] = {}
+_LOCK_WINDOW = timedelta(minutes=15)
+_MAX_FAILS = 5
+
+def _check_lock(email: str):
+    rec = _LOGIN_FAILS.get(email)
+    if rec and rec["count"] >= _MAX_FAILS and datetime.now(timezone.utc) < rec["until"]:
+        err("Too many failed attempts. Try again in a few minutes.", 429)
+
+def _record_fail(email: str):
+    now = datetime.now(timezone.utc)
+    rec = _LOGIN_FAILS.get(email) or {"count": 0, "until": now}
+    if now >= rec.get("until", now) and rec.get("count", 0) >= _MAX_FAILS:
+        rec = {"count": 0, "until": now}
+    rec["count"] += 1
+    if rec["count"] >= _MAX_FAILS:
+        rec["until"] = now + _LOCK_WINDOW
+    _LOGIN_FAILS[email] = rec
+
+def _clear_fails(email: str):
+    _LOGIN_FAILS.pop(email, None)
 
 def new_id() -> str:
     return str(uuid.uuid4())
@@ -272,9 +296,12 @@ async def register(body: RegisterIn):
 @api.post("/auth/login")
 async def login(body: LoginIn):
     email = body.email.lower()
+    _check_lock(email)
     user = await db.users.find_one({"email": email})
     if not user or not verify_pw(body.password, user["password_hash"]):
+        _record_fail(email)
         err("Invalid email or password", 401)
+    _clear_fails(email)
     token = create_token(user["id"], user["email"], user["role"])
     return ok({"user": clean_doc(user), "token": token})
 
@@ -490,10 +517,10 @@ async def create_order(body: OrderIn, background: BackgroundTasks):
     lines = []
     rows = ""
     for it in body.items:
-        qty = int(it.get("quantity", 1))
-        price = float(it.get("price", 0))
-        name = str(it.get("name", "Item"))
-        variant = str(it.get("variant") or "")
+        qty = max(0, int(it.get("quantity", 1) or 0))
+        price = max(0.0, float(it.get("price", 0) or 0))
+        name = _html.escape(str(it.get("name", "Item")))
+        variant = _html.escape(str(it.get("variant") or ""))
         line_total = qty * price
         total += line_total
         lines.append(f"• {name}{f' ({variant})' if variant else ''} × {qty} = ₹{line_total:.0f}")
@@ -836,7 +863,8 @@ app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
+    allow_origin_regex=r"https://.*\.preview\.emergentagent\.com",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

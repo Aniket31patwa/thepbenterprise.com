@@ -27,3 +27,15 @@ Build a premium admin dashboard + professional backend for the user's existing V
 - Order management + Stripe/Razorpay checkout
 - Object-storage migration for uploads (CDN) instead of server disk
 - Blog/News module (endpoints stub-ready)
+
+## Iteration 2 (2026-02)
+- Admin dashboard now syncs hero/products/team/journey through `/api/admin/cms/{name}` → survives across devices
+- Cart drawer + floating cart + guest WhatsApp checkout (`POST /api/orders` returns wa.me link with pre-filled order)
+- Email alerts (Emergent Resend) to `thepbenterprise.official@gmail.com` on contact form + booking + WhatsApp order
+- Security: CORS allowlisted, login rate-limit (5 fails → 429 for 15 min), HTML-escaped email templates
+- Admin orders endpoints + orders view ready
+
+## Backlog / P1
+- Deployment: user follows Emergent Deploy → Link domain (Entri) → CNAME/ALIAS at registrar
+- Optional: paid Resend account for higher volume / branded from-address
+- Optional: SMS/WhatsApp Business API for automated replies
