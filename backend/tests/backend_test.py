@@ -1,12 +1,9 @@
-"""Iteration 3 backend tests for root health probes and targeted API/auth regressions."""
-import asyncio
+"""Iteration 4 authentication regression tests for login, profile, lockout, and playbook safeguards."""
 import inspect
 import os
 import re
 import sys
-import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pytest
@@ -23,6 +20,7 @@ if not BASE_URL:
 
 @pytest.fixture(scope="session")
 def api_client():
+    """Shared client for public preview API requests."""
     session = requests.Session()
     session.headers.update({"Content-Type": "application/json"})
     return session
@@ -30,6 +28,7 @@ def api_client():
 
 @pytest.fixture(scope="session")
 def admin_credentials():
+    """Read, rather than hardcode, the supplied admin credentials."""
     credentials_path = Path("/app/memory/test_credentials.md")
     if not credentials_path.exists():
         pytest.skip("Missing /app/memory/test_credentials.md")
@@ -43,116 +42,72 @@ def admin_credentials():
 
 @pytest.fixture(scope="session")
 def admin_login(api_client, admin_credentials):
-    response = api_client.post(f"{BASE_URL}/api/auth/login", json=admin_credentials, timeout=10)
+    """Authenticate the supplied admin and validate the complete login contract."""
+    response = api_client.post(f"{BASE_URL}/api/auth/login", json=admin_credentials, timeout=15)
     if response.status_code != 200:
         pytest.fail(f"Admin authentication failed: {response.status_code} {response.text[:300]}")
     body = response.json()
     assert body["success"] is True
     assert body["data"]["user"]["email"] == admin_credentials["email"].lower()
     assert body["data"]["user"]["role"] == "ADMIN"
-    assert isinstance(body["data"]["token"], str) and body["data"]["token"]
+    assert isinstance(body["data"]["token"], str)
+    assert len(body["data"]["token"].split(".")) == 3
     assert "password_hash" not in body["data"]["user"]
     return response
 
 
-class TestRootHealthProbes:
-    """Root-path Kubernetes probe behavior, performance, and DB independence."""
+class TestLoginAndProfile:
+    """Core admin login, invalid-password response, and Bearer profile checks."""
 
-    @pytest.mark.parametrize("path", ["/health", "/healthz"])
-    def test_health_endpoint_returns_exact_ok_payload_without_auth(self, api_client, path):
-        response = api_client.get(f"{BASE_URL}{path}", timeout=5)
-        assert response.status_code == 200, response.text
-        assert response.headers.get("content-type", "").startswith("application/json")
-        assert response.json() == {"status": "ok"}
-        assert response.elapsed.total_seconds() < 1.0, response.elapsed.total_seconds()
-
-    def test_health_is_root_path_not_api_prefixed(self, api_client):
-        root_health = api_client.get(f"{BASE_URL}/health", timeout=5)
-        api_health = api_client.get(f"{BASE_URL}/api/health", timeout=5)
-        assert root_health.status_code == 200
-        assert root_health.headers.get("content-type", "").startswith("application/json")
-        assert root_health.json() == {"status": "ok"}
-        assert api_health.status_code == 404
-        assert api_health.json()["detail"] == "Not Found"
-
-    def test_root_service_info_regression(self, api_client):
-        response = api_client.get(f"{BASE_URL}/", timeout=5)
-        assert response.status_code == 200, response.text
-        assert response.headers.get("content-type", "").startswith("application/json")
-        body = response.json()
-        assert body["service"] == "pb-enterprise-api"
-        assert body["status"] == "ok"
-        assert isinstance(body["domain"], str) and body["domain"]
-
-    def test_health_sustains_multiple_concurrent_probes_under_one_second(self):
-        def probe(_):
-            started = time.perf_counter()
-            response = requests.get(f"{BASE_URL}/health", timeout=5)
-            elapsed = time.perf_counter() - started
-            try:
-                body = response.json()
-            except requests.exceptions.JSONDecodeError:
-                body = response.text[:200]
-            return response.status_code, response.headers.get("content-type", ""), body, elapsed
-
-        with ThreadPoolExecutor(max_workers=5) as pool:
-            futures = [pool.submit(probe, index) for index in range(20)]
-            results = [future.result() for future in as_completed(futures)]
-
-        elapsed_values = [elapsed for _, _, _, elapsed in results]
-        assert all(status == 200 for status, _, _, _ in results), results
-        assert all(content_type.startswith("application/json") for _, content_type, _, _ in results), results
-        assert all(body == {"status": "ok"} for _, _, body, _ in results), results
-        assert max(elapsed_values) < 1.0, (
-            f"Probe latency exceeded 1s: min={min(elapsed_values):.3f}s, "
-            f"avg={sum(elapsed_values) / len(elapsed_values):.3f}s, max={max(elapsed_values):.3f}s"
-        )
-
-    def test_health_handlers_do_not_access_database(self, monkeypatch):
-        sys.path.insert(0, "/app/backend")
-        import server
-
-        class FailOnDatabaseAccess:
-            def __getattribute__(self, name):
-                raise AssertionError(f"Health handler attempted DB access: {name}")
-
-        monkeypatch.setattr(server, "db", FailOnDatabaseAccess())
-        route_paths = {route.path for route in server.app.routes}
-        assert "/health" in route_paths
-        assert "/healthz" in route_paths
-        assert asyncio.run(server.health()) == {"status": "ok"}
-        assert asyncio.run(server.healthz()) == {"status": "ok"}
-        root_body = asyncio.run(server.root())
-        assert root_body["service"] == "pb-enterprise-api"
-        assert root_body["status"] == "ok"
-
-
-class TestApiRegression:
-    """Existing public and authentication API regression checks."""
-
-    def test_settings_contract(self, api_client):
-        response = api_client.get(f"{BASE_URL}/api/settings", timeout=10)
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["success"] is True
-        assert isinstance(body["data"]["settings"], dict)
-        assert body["data"]["settings"]["id"] == "site"
-
-    def test_services_contract(self, api_client):
-        response = api_client.get(f"{BASE_URL}/api/services", timeout=10)
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["success"] is True
-        assert isinstance(body["data"]["services"], list)
-        assert isinstance(body["data"]["total"], int)
-        assert body["data"]["total"] >= len(body["data"]["services"])
-
-    def test_admin_login_contract(self, admin_login):
+    def test_valid_admin_login_returns_jwt_and_admin_user(self, admin_login):
         assert admin_login.status_code == 200
+
+    def test_auth_me_returns_same_profile(self, api_client, admin_login):
+        login_data = admin_login.json()["data"]
+        response = api_client.get(
+            f"{BASE_URL}/api/auth/me",
+            headers={"Authorization": f"Bearer {login_data['token']}"},
+            timeout=15,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["success"] is True
+        assert body["data"]["user"] == login_data["user"]
+
+    def test_wrong_password_returns_clear_401_detail(self, api_client, admin_credentials):
+        response = api_client.post(
+            f"{BASE_URL}/api/auth/login",
+            json={"email": admin_credentials["email"], "password": "TEST_WrongPassword@2026"},
+            timeout=15,
+        )
+        assert response.status_code == 401, response.text
+        body = response.json()
+        assert body["detail"] == "Invalid email or password"
+
+        # A correct login clears this single failed attempt and protects later UI testing.
+        recovery = api_client.post(f"{BASE_URL}/api/auth/login", json=admin_credentials, timeout=15)
+        assert recovery.status_code == 200, recovery.text
+        assert recovery.json()["data"]["user"]["role"] == "ADMIN"
+
+    def test_sixth_consecutive_failure_is_rate_limited(self, api_client):
+        email = f"test-lockout-{uuid.uuid4().hex}@example.com"
+        responses = [
+            api_client.post(
+                f"{BASE_URL}/api/auth/login",
+                json={"email": email, "password": "TEST_WrongPassword@2026"},
+                timeout=15,
+            )
+            for _ in range(6)
+        ]
+        assert [response.status_code for response in responses[:5]] == [401] * 5
+        for response in responses[:5]:
+            assert response.json()["detail"] == "Invalid email or password"
+        assert responses[5].status_code == 429, responses[5].text
+        assert responses[5].json()["detail"] == "Too many failed attempts. Try again in a few minutes."
 
 
 class TestAuthPlaybookSafeguards:
-    """Optional authentication deployment safeguards requested by the playbook note."""
+    """Explicit bcrypt, cookie, CORS, and seed-update checks from the review playbook note."""
 
     def test_admin_password_hash_is_bcrypt_2b(self, admin_credentials):
         client = MongoClient(BACKEND_ENV["MONGO_URL"], serverSelectionTimeoutMS=3000)
@@ -163,34 +118,35 @@ class TestAuthPlaybookSafeguards:
         assert user is not None
         assert user["password_hash"].startswith("$2b$")
 
-    def test_login_sets_httponly_cookie(self, admin_login):
+    def test_login_sets_httponly_application_cookie(self, admin_login):
         app_cookies = [cookie for cookie in admin_login.cookies if not cookie.name.lower().startswith("__cf")]
         assert app_cookies, "Login did not set an application authentication cookie"
-        assert any("HttpOnly" in cookie._rest for cookie in app_cookies)
+        assert any(cookie.has_nonstandard_attr("HttpOnly") for cookie in app_cookies)
 
-    def test_cors_rejects_arbitrary_credentialed_origin(self, api_client):
-        attacker_origin = "https://untrusted-qa-origin.invalid"
+    @pytest.mark.parametrize(
+        ("origin", "should_be_allowed"),
+        [
+            ("https://thepb-professional.preview.emergentagent.com", True),
+            ("https://untrusted-qa-origin.invalid", False),
+        ],
+    )
+    def test_cors_uses_explicit_trusted_origins(self, api_client, origin, should_be_allowed):
         response = api_client.options(
             f"{BASE_URL}/api/auth/login",
-            headers={"Origin": attacker_origin, "Access-Control-Request-Method": "POST"},
-            timeout=10,
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type,authorization",
+            },
+            timeout=15,
         )
         assert response.status_code in (200, 204, 400)
         allowed_origin = response.headers.get("Access-Control-Allow-Origin")
-        assert allowed_origin not in ("*", attacker_origin)
-
-    def test_brute_force_lockout_after_five_failures(self, api_client):
-        test_email = f"test-lockout-{uuid.uuid4().hex}@gmail.com"
-        statuses = []
-        for _ in range(6):
-            response = api_client.post(
-                f"{BASE_URL}/api/auth/login",
-                json={"email": test_email, "password": "DefinitelyWrong@2026"},
-                timeout=10,
-            )
-            statuses.append(response.status_code)
-        assert statuses[:5] == [401, 401, 401, 401, 401]
-        assert statuses[5] == 429, statuses
+        if should_be_allowed:
+            assert allowed_origin == origin
+            assert response.headers.get("Access-Control-Allow-Credentials") == "true"
+        else:
+            assert allowed_origin not in ("*", origin)
 
     def test_seed_admin_updates_changed_password_and_role_in_source(self):
         sys.path.insert(0, "/app/backend")

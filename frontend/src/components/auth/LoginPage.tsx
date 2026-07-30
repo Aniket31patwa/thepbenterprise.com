@@ -64,6 +64,7 @@ export default function LoginPage({ onLoginSuccess, onBack }: LoginPageProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username"
+                data-testid="login-email"
                 className="w-full px-4 py-3 rounded-xl border border-[#E8DCCF] bg-white focus:border-[#C9A66B] focus:ring-2 focus:ring-[#C9A66B]/20 outline-none transition-all duration-300 font-body text-sm"
                 placeholder="your@email.com"
                 required
@@ -80,6 +81,7 @@ export default function LoginPage({ onLoginSuccess, onBack }: LoginPageProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
+                data-testid="login-password"
                 className="w-full px-4 py-3 rounded-xl border border-[#E8DCCF] bg-white focus:border-[#C9A66B] focus:ring-2 focus:ring-[#C9A66B]/20 outline-none transition-all duration-300 font-body text-sm"
                 placeholder="••••••••"
                 required
@@ -87,19 +89,34 @@ export default function LoginPage({ onLoginSuccess, onBack }: LoginPageProps) {
             </div>
 
             {error && (
-              <motion.p
+              <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="text-red-500 text-xs font-body"
+                className="rounded-xl border border-red-200 bg-red-50 p-3"
+                data-testid="login-error"
+                role="alert"
               >
-                {error}
-              </motion.p>
+                <p className="text-red-700 text-xs font-body font-medium mb-1">
+                  {error}
+                </p>
+                {(error.toLowerCase().includes('too many') || error.toLowerCase().includes('rate')) && (
+                  <p className="text-red-600/80 text-[11px] font-body">
+                    Please wait 15 minutes before trying again, or ask your developer to restart the backend to clear the lockout.
+                  </p>
+                )}
+                {error.toLowerCase().includes('invalid') && (
+                  <p className="text-red-600/80 text-[11px] font-body">
+                    Double-check the email spelling and password case. Passwords are case-sensitive.
+                  </p>
+                )}
+              </motion.div>
             )}
 
             {/* Submit Button */}
             <motion.button
               type="submit"
               disabled={isLoading}
+              data-testid="login-submit-btn"
               className="w-full py-4 premium-luxury-btn disabled:opacity-50 disabled:cursor-not-allowed"
               whileHover={{ scale: isLoading ? 1 : 1.02 }}
               whileTap={{ scale: isLoading ? 1 : 0.98 }}

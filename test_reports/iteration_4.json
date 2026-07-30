@@ -1,0 +1,79 @@
+{
+  "summary": "Iteration 4 auth testing completed against the public preview. Core backend requirements passed: valid ADMIN JWT login, exact 401 detail, five 401s then a sixth 429, and Bearer /auth/me profile parity. Core UI requirements also passed: required test IDs, red invalid-login alert with case-sensitivity hint, and correct-login transition to clickable CMS/Orders tabs. Pytest was 6/9 because cookie and CORS playbook safeguards failed. Two critical frontend integration defects were reproduced: a backend 401 can become a demo ADMIN session, and the backend 429 detail is hidden.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/auth/login",
+        "issue": "Successful login returns only a Bearer token and sets no application HttpOnly authentication cookie; the only observed cookie is Cloudflare __cf_bm.",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "CORS middleware / public API ingress",
+        "issue": "Trusted and arbitrary untrusted preflights both return Access-Control-Allow-Origin: *; trusted origin is not echoed and Access-Control-Allow-Credentials is absent, contrary to the explicit-origin playbook requirement.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Staff Login and AdminDashboard navigation",
+        "issue": "Staff Login, Logout, CMS, and Orders controls lack data-testid attributes even though they are critical interactive controls.",
+        "selector": "text=Staff Login; dashboard navigation buttons",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Authentication failure handling",
+        "issue": "CRITICAL: apiRequest catches backend HTTP 401 as if the backend were unavailable and invokes the local demo fallback. admin@pbenterprises.com/admin123 received HTTP 401 but still opened Admin Dashboard with a fake ADMIN token; protected dashboard calls also converted 401 responses into demo data.",
+        "affected_selectors": [
+          "[data-testid='login-email']",
+          "[data-testid='login-password']",
+          "[data-testid='login-submit-btn']"
+        ]
+      },
+      {
+        "flow": "Login rate-limit feedback",
+        "issue": "The browser observed five 401 responses and a sixth 429, but the sixth attempt still displayed 'Invalid email or password' instead of the backend 'Too many failed attempts...' detail, so the new wait-15-minutes hint is unreachable.",
+        "affected_selectors": [
+          "[data-testid='login-error']"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Remove or production-gate the hardcoded demo authentication fallback; never turn 4xx/5xx responses into successful local ADMIN sessions.",
+    "Change apiRequest to distinguish HTTP errors from network failures and propagate FastAPI data.detail for 401/429 so LoginPage can show the real lockout message.",
+    "Configure CORS with explicit trusted origins at both FastAPI and the public edge; reject arbitrary origins.",
+    "Set a Secure, HttpOnly, SameSite application auth cookie if cookie authentication is required by the supplied auth playbook.",
+    "Add stable data-testid attributes to Staff Login and dashboard navigation controls, then retest auth end to end."
+  ],
+  "critical_code_review_comments": [
+    "frontend/src/lib/api.ts lines 256-275 catch every fetch/HTTP/JSON failure and call getLocalFallbackResponse; because DEMO_USERS includes hardcoded ADMIN credentials, this is an authentication bypass rather than graceful degradation.",
+    "apiRequest reads data.error although FastAPI HTTPException responses use data.detail; this discards exact 401/429 messages before the fallback replaces them.",
+    "The login limiter is process-local (_LOGIN_FAILS), so counters reset on restart and are not shared across replicas; use a shared TTL store and consider IP plus account keys for production enforcement.",
+    "AdminDashboard.tsx is 1,725 lines and App.tsx is 1,035 lines, exceeding the 700-line maintainability threshold; split dashboard tabs and page sections into focused modules.",
+    "/app/auth_testing.md is missing, and no integration_playbook_expert_v2 tool was available; the explicitly provided playbook checks were still executed."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/iteration_4.json"
+  ],
+  "success_rate": {
+    "backend": "67% overall (6/9); 100% for the four requested login/profile/lockout API behaviors",
+    "frontend": "60% auth scenarios overall (3/5); all three primary requested UI behaviors passed, two additional security/error-propagation scenarios failed"
+  },
+  "seed_data_creation": "No database records created. Failed-login counters were created only in process memory for unique TEST synthetic emails; the real admin had one failed attempt followed immediately by a successful login to clear it.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use the public preview URL. Retest that wrong demo credentials remain on LoginPage after backend 401, that the sixth failed attempt shows the exact 429 detail plus wait hint, and that correct admin login still reaches CMS/Orders. Core API contracts currently pass. Frontend lint and production build passed; build emitted only a >500 kB chunk warning.",
+  "rca_of_the_issue": "The user-facing invalid-password banner itself works, but apiRequest throws with data.error instead of FastAPI data.detail and its broad catch treats all non-2xx responses as backend outages. It then invokes getLocalFallbackResponse, which either substitutes a generic invalid-login message or authenticates one of several hardcoded demo ADMIN users. This both hides the 429 lockout detail and creates an auth bypass. Public wildcard CORS is present in backend .env and observed at the Cloudflare edge; login intentionally returns Bearer JSON only, so no app HttpOnly cookie is set."
+}
