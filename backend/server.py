@@ -879,6 +879,17 @@ app.add_middleware(
 async def root():
     return {"service": "pb-enterprise-api", "status": "ok", "domain": SITE_DOMAIN}
 
+# Kubernetes probes hit /health (not /api/health) — must respond 200 quickly
+# without touching the database, otherwise the pod is marked unhealthy and
+# the deploy fails.
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok"}
+
 @app.on_event("shutdown")
 async def shutdown():
     client.close()
