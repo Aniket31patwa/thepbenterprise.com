@@ -893,6 +893,22 @@ function AppContent() {
       setApiStatus(readApiStatus());
     };
 
+    // Ping backend on mount — clears any stale "demo" banner from previous visits
+    // as soon as the live API responds.
+    (async () => {
+      try {
+        const base = (import.meta as any).env?.VITE_API_URL || '/api';
+        const res = await fetch(`${base}/settings`);
+        if (res.ok) {
+          const payload = { status: 'live', message: '' };
+          window.localStorage.setItem('pb_api_status', JSON.stringify(payload));
+          window.dispatchEvent(new Event('pb-api-status-changed'));
+        }
+      } catch {
+        /* silently ignore */
+      }
+    })();
+
     window.addEventListener(CONTENT_UPDATED_EVENT, refreshContent);
     window.addEventListener('storage', refreshContent);
     window.addEventListener('storage', refreshApiStatus);
