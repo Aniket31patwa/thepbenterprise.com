@@ -650,9 +650,12 @@ async def revenue_trends(request: Request, days: int = 6):
 # ============================================================
 def crud_routes(collection: str, prefix: str, model_cls, id_field: str = "id"):
     @api.get(f"/admin/{prefix}", dependencies=[Depends(require_admin)])
-    async def _list():
-        items = await db[collection].find({}, {"_id": 0}).sort("createdAt", -1).to_list(1000)
-        return ok({prefix: items})
+    async def _list(page: int = 1, limit: int = 100):
+        limit = max(1, min(limit, 200))
+        skip = max(0, (page - 1) * limit)
+        items = await db[collection].find({}, {"_id": 0}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+        total = await db[collection].count_documents({})
+        return ok({prefix: items, "total": total, "page": page, "limit": limit})
 
     @api.post(f"/admin/{prefix}", dependencies=[Depends(require_admin)])
     async def _create(body: model_cls):
@@ -691,9 +694,12 @@ crud_routes("testimonials", "testimonials", TestimonialIn)
 
 # Contact submissions (admin only – read/delete)
 @api.get("/admin/contacts", dependencies=[Depends(require_admin)])
-async def admin_contacts():
-    items = await db.contact_submissions.find({}, {"_id": 0}).sort("createdAt", -1).to_list(500)
-    return ok({"contacts": items})
+async def admin_contacts(page: int = 1, limit: int = 100):
+    limit = max(1, min(limit, 200))
+    skip = max(0, (page - 1) * limit)
+    items = await db.contact_submissions.find({}, {"_id": 0}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.contact_submissions.count_documents({})
+    return ok({"contacts": items, "total": total, "page": page, "limit": limit})
 
 @api.patch("/admin/contacts/{cid}", dependencies=[Depends(require_admin)])
 async def admin_contact_update(cid: str, request: Request):
@@ -717,9 +723,12 @@ async def update_settings(body: SettingsIn):
 
 # Media library (server-disk uploads)
 @api.get("/admin/media", dependencies=[Depends(require_admin)])
-async def list_media():
-    items = await db.media.find({}, {"_id": 0}).sort("createdAt", -1).to_list(1000)
-    return ok({"media": items})
+async def list_media(page: int = 1, limit: int = 100):
+    limit = max(1, min(limit, 200))
+    skip = max(0, (page - 1) * limit)
+    items = await db.media.find({}, {"_id": 0}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.media.count_documents({})
+    return ok({"media": items, "total": total, "page": page, "limit": limit})
 
 @api.post("/admin/media/upload", dependencies=[Depends(require_admin)])
 async def upload_media(file: UploadFile = File(...), category: str = Form("general")):
@@ -779,11 +788,14 @@ async def set_cms_block(name: str, body: CmsBlockIn):
 
 # Admin orders view
 @api.get("/admin/orders", dependencies=[Depends(require_admin)])
-async def admin_orders(status: Optional[str] = None):
+async def admin_orders(status: Optional[str] = None, page: int = 1, limit: int = 100):
+    limit = max(1, min(limit, 200))
+    skip = max(0, (page - 1) * limit)
     q: Dict[str, Any] = {}
     if status: q["status"] = status
-    items = await db.orders.find(q, {"_id": 0}).sort("createdAt", -1).to_list(500)
-    return ok({"orders": items})
+    items = await db.orders.find(q, {"_id": 0}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.orders.count_documents(q)
+    return ok({"orders": items, "total": total, "page": page, "limit": limit})
 
 @api.patch("/admin/orders/{oid}", dependencies=[Depends(require_admin)])
 async def admin_order_update(oid: str, request: Request):
@@ -866,11 +878,15 @@ async def startup():
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 app.include_router(api)
 
+_cors_env = os.environ.get("CORS_ORIGINS", "*").strip()
+_allow_all = _cors_env == "*" or not _cors_env
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
-    allow_origin_regex=r"https://.*\.preview\.emergentagent\.com",
-    allow_credentials=True,
+    allow_origins=["*"] if _allow_all else [o.strip() for o in _cors_env.split(",") if o.strip()],
+    allow_origin_regex=None if _allow_all else r"https://.*\.(emergent\.host|preview\.emergentagent\.com)",
+    # Bearer-token auth (no cookies), so credentials aren't required and we can
+    # safely use a wildcard origin in production.
+    allow_credentials=not _allow_all,
     allow_methods=["*"],
     allow_headers=["*"],
 )
