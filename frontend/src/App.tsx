@@ -911,6 +911,7 @@ function AppContent() {
     // Ping backend on mount — clears any stale "demo" banner from previous visits
     // as soon as the live API responds. Also pull admin-managed CMS blocks
     // (hero, products, employees, journey) so edits persist across devices.
+    // Finally, wire up Google Analytics 4 if a measurement ID is set.
     (async () => {
       try {
         const base = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -919,6 +920,20 @@ function AppContent() {
           const payload = { status: 'live', message: '' };
           window.localStorage.setItem('pb_api_status', JSON.stringify(payload));
           window.dispatchEvent(new Event('pb-api-status-changed'));
+          const data = await res.json();
+          const gaId = data?.data?.settings?.ga4Id;
+          if (gaId && !document.getElementById('ga4-script')) {
+            const s1 = document.createElement('script');
+            s1.id = 'ga4-script';
+            s1.async = true;
+            s1.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`;
+            document.head.appendChild(s1);
+            const s2 = document.createElement('script');
+            s2.text =
+              "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}" +
+              `gtag('js', new Date());gtag('config','${gaId}',{anonymize_ip:true});`;
+            document.head.appendChild(s2);
+          }
         }
         await hydrateFromBackend();
       } catch {

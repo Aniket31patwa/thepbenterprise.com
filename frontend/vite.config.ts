@@ -9,6 +9,9 @@ const __dirname = path.dirname(__filename);
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, __dirname, "");
+  // In production the frontend is served on the same domain as /api (via
+  // Kubernetes ingress). If REACT_APP_BACKEND_URL isn't set, fall back to
+  // same-origin so we never depend on knowing the deployed URL up front.
   const backendUrl = env.REACT_APP_BACKEND_URL || env.VITE_API_URL || "";
   return {
     plugins: [react(), tailwindcss()],

@@ -269,6 +269,8 @@ class SettingsIn(BaseModel):
     openingHours: Optional[str] = None
     social: Optional[Dict[str, str]] = None
     seo: Optional[Dict[str, str]] = None
+    ga4Id: Optional[str] = None            # Google Analytics 4 measurement ID (G-XXXXXXX)
+    ogImage: Optional[str] = None          # Social share image URL
 
 # ============================================================
 # AUTH ROUTES
@@ -851,7 +853,13 @@ async def startup():
             "address": "BA - 8/1, Jyangra Rabindrapally, Kolkata - 700059",
             "openingHours": "Mon–Sat: 11 AM – 7 PM",
             "social": {"instagram": "", "facebook": "", "youtube": ""},
-            "seo": {"title": "PB Enterprise – Luxury Beauty", "description": "Premium salon & beauty products"},
+            "seo": {
+                "title": "PB Enterprise – Luxury Beauty & Professional Care",
+                "description": "Premium salon treatments, curated K-Beauty inspired products and expert care at our Kolkata studio. Book Bioplastia, Botox hair treatments and signature facials.",
+                "keywords": "PB Enterprise, salon Kolkata, Bioplastia, Botox hair, K-Beauty India"
+            },
+            "ga4Id": "",
+            "ogImage": f"https://{SITE_DOMAIN}/og-cover.jpg",
             "createdAt": now_iso(),
         })
 
@@ -905,6 +913,48 @@ async def health():
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
+
+
+# --- SEO: robots.txt & sitemap.xml -------------------------------------------
+from fastapi.responses import PlainTextResponse, Response
+
+def _site_base() -> str:
+    return f"https://{SITE_DOMAIN}".rstrip("/")
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt():
+    return f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /uploads/\nSitemap: {_site_base()}/sitemap.xml\n"
+
+@app.get("/sitemap.xml")
+async def sitemap_xml():
+    """Auto-generated sitemap listing home, section anchors, services and products.
+    Google discovers new items automatically as soon as the admin publishes them."""
+    base = _site_base()
+    urls = [
+        (base + "/",                 "1.0", "daily"),
+        (base + "/#services",        "0.9", "weekly"),
+        (base + "/#products",        "0.9", "daily"),
+        (base + "/#about",           "0.6", "monthly"),
+        (base + "/#contact",         "0.6", "monthly"),
+    ]
+    services = await db.services.find({}, {"_id": 0, "slug": 1, "updatedAt": 1}).to_list(500)
+    for s in services:
+        if s.get("slug"):
+            urls.append((f"{base}/services/{s['slug']}", "0.8", "weekly"))
+    products = await db.products.find({}, {"_id": 0, "slug": 1, "updatedAt": 1}).to_list(500)
+    for p in products:
+        if p.get("slug"):
+            urls.append((f"{base}/products/{p['slug']}", "0.8", "weekly"))
+    lastmod = datetime.now(timezone.utc).date().isoformat()
+    body = ['<?xml version="1.0" encoding="UTF-8"?>',
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for loc, priority, changefreq in urls:
+        body.append(
+            f"  <url><loc>{loc}</loc><lastmod>{lastmod}</lastmod>"
+            f"<changefreq>{changefreq}</changefreq><priority>{priority}</priority></url>"
+        )
+    body.append("</urlset>")
+    return Response("\n".join(body), media_type="application/xml")
 
 @app.on_event("shutdown")
 async def shutdown():
